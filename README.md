@@ -23,11 +23,10 @@ Mean absolute error (MAE) in mph on the test set, with all models scored on the 
 | Model | 15 min | 30 min | 60 min |
 |---|---|---|---|
 | Stays the same | 3.46 | 4.14 | 5.30 |
-| Historical average | 4.15 | 4.15 | 4.15 |
+| Historical average | 4.13 | 4.13 | 4.13 |
 | XGBoost | **2.91** | **3.33** | **3.71** |
 
-XGBoost reduces error by about 16%, 20% and 10% compared with the best baseline at each horizon.
-
+XGBoost reduces error by about 16%, 19% and 10% compared with the best baseline at each horizon.
 ![Predicted vs actual speed](images/predicted_vs_actual.png)
 
 ## How to run
