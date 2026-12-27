@@ -11,9 +11,9 @@ HORIZONS = [3, 6, 12]            # steps of 5 minutes
 TRAIN_SAMPLE = 1_000_000
 VALID_SAMPLE = 200_000
 SLOW = 40                        # mph; actual speed below this = congestion
-# (max_depth, learning_rate, use_trend_features)
-CONFIGS = [(6, 0.1, False), (6, 0.1, True), (8, 0.1, True),
-           (6, 0.05, True), (8, 0.05, True)]
+K = 3                            # neighbours in each direction
+# Best (max_depth, learning_rate) per horizon from the earlier validation run
+SETTINGS = {3: (6, 0.05), 6: (8, 0.05), 12: (8, 0.1)}
 
 clean = load_data().replace(0, np.nan)   # zeros mean missing
 idx = clean.index
@@ -31,16 +31,39 @@ usual = averages.reindex(keys).to_numpy(np.float32)
 minute = (idx.hour * 60 + idx.minute).to_numpy()
 day = idx.day_of_week.to_numpy()
 
-def features(times, steps, trend):
+# Nearest sensors by road distance, in each direction
+ids = list(clean.columns)
+position = {name: i for i, name in enumerate(ids)}
+roads = pd.read_csv("data/distances_la_2012.csv", dtype={"from": str, "to": str})
+roads = roads[roads["from"].isin(position) & roads["to"].isin(position)
+              & (roads["from"] != roads["to"])].sort_values("cost")
+neighbours = []                  # (sensor index or -1, distance) per column
+for own, other in [("from", "to"), ("to", "from")]:
+    index = np.full((sensors, K), -1)
+    distance = np.full((sensors, K), np.nan, np.float32)
+    for name, group in roads.groupby(own):
+        near = group.head(K)
+        index[position[name], :len(near)] = [position[n] for n in near[other]]
+        distance[position[name], :len(near)] = near["cost"].to_numpy()
+    neighbours += [(index[:, k], distance[:, k]) for k in range(K)]
+
+def features(times, steps, use_neighbours):
     target = times + steps
     columns = [values[times - lag].ravel() for lag in LAGS]
     columns += [usual[target].ravel(),
                 np.repeat(minute[target], sensors),
                 np.repeat(day[target], sensors)]
-    if trend:
-        columns += [(values[times] - values[times - 1]).ravel(),   # 5 min change
+    columns += [(values[times] - values[times - 1]).ravel(),   # 5 min change
                     (values[times] - values[times - 3]).ravel(),   # 15 min change
                     (values[times] - usual[times]).ravel()]        # vs usual now
+    if use_neighbours:
+        for index, distance in neighbours:
+            now = values[times][:, index]
+            before = values[times - 3][:, index]
+            now[:, index < 0] = np.nan       # no neighbour
+            before[:, index < 0] = np.nan
+            columns += [now.ravel(), (now - before).ravel(),
+                        np.tile(distance, len(times))]
     return np.column_stack(columns).astype(np.float32)
 
 rng = np.random.default_rng(42)
@@ -61,32 +84,34 @@ for steps in HORIZONS:
     pick, y = sample(train_times, steps, TRAIN_SAMPLE)
     valid_pick, valid_y = sample(valid_times, steps, VALID_SAMPLE)
 
-    # Tune on validation only; early stopping picks the number of trees
+    # Compare with and without neighbours on validation only
+    depth, rate = SETTINGS[steps]
+    valid_actual = valid_y[valid_pick]
     best = None
-    for depth, rate, trend in CONFIGS:
-        X = features(train_times, steps, trend)[pick]
-        X_valid = features(valid_times, steps, trend)[valid_pick]
+    for use in [False, True]:
+        X = features(train_times, steps, use)[pick]
+        X_valid = features(valid_times, steps, use)[valid_pick]
         candidate = XGBRegressor(
-            n_estimators=800, max_depth=depth, learning_rate=rate,
+            n_estimators=1500, max_depth=depth, learning_rate=rate,
             objective="reg:absoluteerror", eval_metric="mae",
             early_stopping_rounds=30)
-        candidate.fit(X, y[pick], eval_set=[(X_valid, valid_y[valid_pick])],
+        candidate.fit(X, y[pick], eval_set=[(X_valid, valid_actual)],
                       verbose=False)
-        print(f"  depth={depth} rate={rate} trend={trend} "
-              f"trees={candidate.best_iteration + 1} "
-              f"valid MAE={candidate.best_score:.3f}")
-        if best is None or candidate.best_score < best[0]:
-            best = (candidate.best_score, candidate, depth, rate, trend)
+        error = np.abs(candidate.predict(X_valid) - valid_actual)
+        print(f"  neighbours={use} trees={candidate.best_iteration + 1} "
+              f"valid MAE={error.mean():.3f} "
+              f"valid congestion MAE={error[valid_actual < SLOW].mean():.3f}")
+        if best is None or error.mean() < best[0]:
+            best = (error.mean(), candidate, use)
 
-    _, model, depth, rate, trend = best
-    chosen[steps * 5] = dict(depth=depth, rate=rate, trend=trend,
-                             trees=model.best_iteration + 1)
+    _, model, use = best
+    chosen[steps * 5] = dict(neighbours=use, trees=model.best_iteration + 1)
 
     actual = values[test_times + steps]
     predictions = {
         "Stays the same": values[test_times],
         "Historical average": usual[test_times + steps],
-        "XGBoost": model.predict(features(test_times, steps, trend)).reshape(actual.shape),
+        "XGBoost": model.predict(features(test_times, steps, use)).reshape(actual.shape),
     }
 
     # One shared mask: every model is scored on exactly the same rows
