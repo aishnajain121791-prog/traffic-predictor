@@ -18,7 +18,7 @@ The data is split by time: the first 80% for training and the last 20% for testi
 
 ## Results
 
-Mean absolute error (MAE) in mph on the test set. Lower is better.
+Mean absolute error (MAE) in mph on the test set, with all models scored on the same rows. Lower is better.
 
 | Model | 15 min | 30 min | 60 min |
 |---|---|---|---|
@@ -28,20 +28,19 @@ Mean absolute error (MAE) in mph on the test set. Lower is better.
 
 XGBoost reduces error by about 16%, 20% and 10% compared with the best baseline at each horizon.
 
+![Predicted vs actual speed](images/predicted_vs_actual.png)
+
 ## How to run
 
 ```bash
 python -m venv venv
 venv\Scripts\activate        # Mac/Linux: source venv/bin/activate
-pip install pandas numpy matplotlib h5py xgboost scikit-learn
-python explore.py            # data check, plot and first baseline
-python baseline.py           # historical average
-python train_xgb.py          # XGBoost
+pip install -r requirements.txt
+python run_all.py             # all models, results table and plot
 ```
 
 ## Limitations
 
-- XGBoost skips test rows where the current reading is missing, so it is scored on a slightly different set of rows from the baselines.
 - No separate validation set or hyperparameter tuning yet.
 - The model does not use the road network, weather or incidents.
 - The data is from 2012 and covers only four months.
