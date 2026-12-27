@@ -10,23 +10,34 @@ The data is not included in this repository. Download `metr-la.h5` using the lin
 
 ## Approach
 
-The data is split by time: the first 80% for training and the last 20% for testing.
+The data is split by time: 70% training, 10% validation and 20% test. All models are scored on the same test rows.
 
 1. **Stays the same:** the future speed equals the current speed.
 2. **Historical average:** the usual speed for that sensor, weekday and time, learned from training data only.
-3. **XGBoost:** uses recent speeds (lags), the historical average, time of day and day of week. One model per horizon, trained on a random sample of 1,000,000 rows.
+3. **XGBoost:** one model per horizon, using recent speeds, speed changes over 5 and 15 minutes, the difference from the usual speed, the historical average, time of day and day of week. Tree depth, learning rate and number of trees are tuned on the validation set.
 
 ## Results
 
-Mean absolute error (MAE) in mph on the test set, with all models scored on the same rows. Lower is better.
+Mean absolute error (MAE) in mph on the test set. Lower is better.
 
 | Model | 15 min | 30 min | 60 min |
 |---|---|---|---|
 | Stays the same | 3.46 | 4.14 | 5.30 |
-| Historical average | 4.13 | 4.13 | 4.13 |
-| XGBoost | **2.91** | **3.33** | **3.71** |
+| Historical average | 4.17 | 4.17 | 4.17 |
+| XGBoost | **2.93** | **3.35** | **3.72** |
 
-XGBoost reduces error by about 16%, 19% and 10% compared with the best baseline at each horizon.
+XGBoost reduces error by about 15%, 19% and 11% compared with the best baseline at each horizon.
+
+### During congestion (actual speed below 40 mph)
+
+| Model | 15 min | 30 min | 60 min |
+|---|---|---|---|
+| Stays the same | **7.20** | **9.49** | 13.20 |
+| Historical average | 12.84 | 12.80 | 12.78 |
+| XGBoost | 7.56 | 9.74 | **11.53** |
+
+In slow traffic, errors are much higher. XGBoost is slightly worse than "stays the same" at 15 and 30 minutes, and better at 60 minutes. The overall average hides this.
+
 ![Predicted vs actual speed](images/predicted_vs_actual.png)
 
 ## How to run
@@ -35,16 +46,18 @@ XGBoost reduces error by about 16%, 19% and 10% compared with the best baseline 
 python -m venv venv
 venv\Scripts\activate        # Mac/Linux: source venv/bin/activate
 pip install -r requirements.txt
-python run_all.py             # all models, results table and plot
+python run_all.py            # tuning, results tables and plot
 ```
 
 ## Limitations
 
-- No separate validation set or hyperparameter tuning yet.
-- The model does not use the road network, weather or incidents.
+- Predictions are often late when traffic slows suddenly.
+- Each sensor's prediction does not use nearby sensors, the road network, weather or incidents.
+- Only a few hyperparameter settings were tried.
 - The data is from 2012 and covers only four months.
 
 ## Next steps
 
+- Add readings from nearby sensors.
 - Train an LSTM and compare it with XGBoost.
 - Serve predictions with FastAPI and show them on a map.
